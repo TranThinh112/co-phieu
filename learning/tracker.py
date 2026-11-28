@@ -247,6 +247,101 @@ class RecommendationTracker:
                 """, (current, return_pct, max(float(high_p or current), current), min(float(low_p or current), current), rec_id))
             conn.commit()
 
+    def record_paper_trade(
+        self,
+        symbol: str,
+        entry_price: float,
+        exit_price: float,
+        quantity: int,
+        order_id: str,
+        closed_at: Optional[str] = None,
+        reason: str = "PAPER_SELL",
+    ) -> bool:
+        """Record an executed paper SELL as one learning outcome.
+
+        Reuse an active recommendation for the symbol when possible; otherwise
+        create a completed paper-only record. The order id makes the operation
+        idempotent if a review is retried.
+        """
+        symbol = str(symbol).upper()
+        entry = float(entry_price or 0.0)
+        exit_p = float(exit_price or 0.0)
+        if entry <= 0 or exit_p <= 0 or int(quantity or 0) <= 0 or not order_id:
+            return False
+
+        closed = closed_at or datetime.datetime.now().strftime("%Y-%m-%d")
+        ret_pct = round(((exit_p - entry) / entry) * 100.0, 2)
+        is_loss = ret_pct < 0
+        outcome = "THUA_DUNG_SL" if ret_pct <= -5.0 else ("THUA_PAPER_SELL" if is_loss else "THANG_PAPER_SELL")
+        status = "HOAN_THANH_THUA" if is_loss else "HOAN_THANH_THANG"
+        reason_text = (
+            f"{reason}: lệnh paper {symbol} đóng {int(quantity):,} CP tại {exit_p:,.0f} đ, "
+            f"kết quả {ret_pct:+.2f}%."
+        )
+        lesson = (
+            "Kỷ luật cắt lỗ paper được thực thi; cần giảm trọng số tín hiệu đã tạo vị thế."
+            if is_loss
+            else "Tín hiệu paper tạo lợi nhuận; tiếp tục theo dõi các yếu tố đã chọn mã."
+        )
+        snapshot = json.dumps({
+            "source": "PAPER_TRADING",
+            "paper_order_id": order_id,
+            "quantity": int(quantity),
+        }, ensure_ascii=False)
+
+        with connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id FROM tracked_recommendations WHERE features_snapshot LIKE %s LIMIT 1",
+                (f"%{order_id}%",),
+            )
+            if cursor.fetchone():
+                return False
+
+            cursor.execute(
+                "SELECT id, recommendation_date FROM tracked_recommendations "
+                "WHERE symbol = %s AND status = 'DANG_THEO_DOI' "
+                "ORDER BY recommendation_date DESC, id DESC LIMIT 1",
+                (symbol,),
+            )
+            active = cursor.fetchone()
+            if active:
+                rec_id, recommendation_date = active
+                try:
+                    start = datetime.datetime.strptime(str(recommendation_date), "%Y-%m-%d").date()
+                    end = datetime.datetime.strptime(str(closed), "%Y-%m-%d").date()
+                    days_tracked = max(0, (end - start).days)
+                except Exception:
+                    days_tracked = 0
+                cursor.execute(
+                    """UPDATE tracked_recommendations SET
+                       days_tracked = %s, current_price = %s, highest_price = GREATEST(highest_price, %s),
+                       lowest_price = LEAST(lowest_price, %s), return_pct = %s, status = %s,
+                       outcome = %s, post_mortem_reason = %s, lesson_learned = %s,
+                       closed_date = %s, features_snapshot = %s WHERE id = %s""",
+                    (days_tracked, exit_p, exit_p, exit_p, ret_pct, status, outcome,
+                     reason_text, lesson, closed, snapshot, rec_id),
+                )
+            else:
+                stop_loss = round(entry * 0.95, 0)
+                cursor.execute(
+                    """INSERT INTO tracked_recommendations (
+                       symbol, recommendation_date, entry_price, stop_loss, take_profit_1,
+                       take_profit_2, rule_score, positive_factors, risk_factors, catalysts,
+                       status, days_tracked, current_price, highest_price, lowest_price,
+                       return_pct, outcome, post_mortem_reason, lesson_learned, closed_date,
+                       features_snapshot
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                              %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (symbol, closed, entry, stop_loss, round(entry * 1.08, 0), round(entry * 1.15, 0),
+                     0.0, json.dumps(["PAPER_TRADING"], ensure_ascii=False),
+                     json.dumps([], ensure_ascii=False), json.dumps([], ensure_ascii=False),
+                     status, 0, exit_p, exit_p, exit_p, ret_pct, outcome,
+                     reason_text, lesson, closed, snapshot),
+                )
+            conn.commit()
+        return True
+
     def get_completed_recommendations(self) -> pd.DataFrame:
         """Lấy lịch sử các khuyến nghị đã hoàn thành để đúc rút kinh nghiệm & tự học."""
         with connect(self.db_path) as conn:

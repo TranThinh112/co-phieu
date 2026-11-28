@@ -102,11 +102,15 @@ def run_autopilot_paper_trading(df_results, active_tracked, tracker, learning_en
                 print(f"[AutopilotPaper] {pos_sym} ĐẠT MỤC TIÊU CHỐT LỜI (+{pnl_pct:.2f}%). Bot tự động BÁN CHỐT LỜI ẢO...")
                 order_res = broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
                 print(f"[AutopilotPaper] {pos_sym} PAPER SELL FILLED — order_id={order_res.get('order_id')} — giá {curr_p:,.0f} đ.")
+                if tracker.record_paper_trade(pos_sym, pos_avg, curr_p, pos_qty, order_res["order_id"], reason="PAPER_TAKE_PROFIT"):
+                    print(f"[AutopilotPaper] {pos_sym} đã ghi nhận lệnh thắng vào dữ liệu tự học.")
                 learning_engine.run_offline_learning_cycle()
             elif pnl_pct <= -5.0:
                 print(f"[AutopilotPaper] {pos_sym} CHẠM NGƯỠNG CẮT LỖ ({pnl_pct:.2f}%). Bot tự động BÁN CẮT LỖ ẢO...")
                 order_res = broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
                 print(f"[AutopilotPaper] {pos_sym} PAPER SELL FILLED — order_id={order_res.get('order_id')} — giá {curr_p:,.0f} đ.")
+                if tracker.record_paper_trade(pos_sym, pos_avg, curr_p, pos_qty, order_res["order_id"], reason="PAPER_STOP_LOSS"):
+                    print(f"[AutopilotPaper] {pos_sym} đã ghi nhận lệnh thua vào dữ liệu tự học.")
                 learning_engine.run_offline_learning_cycle()
             else:
                 with connect(broker.db_path) as conn:
