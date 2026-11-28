@@ -19,6 +19,52 @@ from learning.feedback_loop import SelfLearningEngine
 from automation.session_manager import MarketSessionManager
 
 
+def _build_paper_close_map(df_results, open_positions, storage: StorageEngine) -> dict:
+    """Resolve one usable close price for every open paper position.
+
+    The market scan can omit a held symbol. In that case use the latest
+    persisted PostgreSQL close instead of silently skipping stop-loss checks.
+    """
+    close_map = {}
+    if df_results is not None and not df_results.empty and {
+        "symbol", "close_price"
+    }.issubset(df_results.columns):
+        close_map.update(
+            {
+                str(symbol).upper(): float(price)
+                for symbol, price in zip(df_results["symbol"], df_results["close_price"])
+                if price is not None and float(price) > 0
+            }
+        )
+
+    for pos in open_positions:
+        symbol = str(pos["symbol"]).upper()
+        if symbol in close_map:
+            continue
+        try:
+            saved_price = storage.get_last_saved_close_price(symbol)
+        except Exception as exc:
+            print(f"[AutopilotPaper] {symbol} không đọc được giá đóng cửa PostgreSQL: {exc}")
+            saved_price = None
+        if saved_price and saved_price > 0:
+            close_map[symbol] = float(saved_price)
+            print(
+                f"[AutopilotPaper] {symbol} dùng giá đóng cửa gần nhất đã lưu "
+                f"({float(saved_price):,.0f} đ) để kiểm tra TP/SL."
+            )
+        else:
+            stored_price = float(pos.get("current_price") or 0.0)
+            if stored_price > 0:
+                close_map[symbol] = stored_price
+                print(
+                    f"[AutopilotPaper] {symbol} không có scan mới; dùng giá paper gần nhất "
+                    f"({stored_price:,.0f} đ)."
+                )
+            else:
+                print(f"[AutopilotPaper] {symbol} bỏ qua kiểm tra TP/SL — chưa có giá hợp lệ.")
+    return close_map
+
+
 
 def run_autopilot_paper_trading(df_results, active_tracked, tracker, learning_engine) -> dict:
     """
@@ -40,10 +86,10 @@ def run_autopilot_paper_trading(df_results, active_tracked, tracker, learning_en
 
     # 1. KIỂM TRA CHỐT LỜI / CẮT LỖ CÁC VỊ THẾ ẢO ĐANG MỞ
     open_positions = broker.get_positions()
-    if open_positions and not df_results.empty:
-        close_map = dict(zip(df_results["symbol"], df_results["close_price"]))
+    if open_positions:
+        close_map = _build_paper_close_map(df_results, open_positions, broker.storage)
         for pos in open_positions:
-            pos_sym = pos["symbol"]
+            pos_sym = str(pos["symbol"]).upper()
             pos_qty = int(pos["quantity"])
             pos_avg = float(pos["avg_buy_price"])
             if pos_qty <= 0 or pos_sym not in close_map:
@@ -54,11 +100,13 @@ def run_autopilot_paper_trading(df_results, active_tracked, tracker, learning_en
             # TP1 (+8%) hoặc SL (-5%)
             if pnl_pct >= 8.0:
                 print(f"[AutopilotPaper] {pos_sym} ĐẠT MỤC TIÊU CHỐT LỜI (+{pnl_pct:.2f}%). Bot tự động BÁN CHỐT LỜI ẢO...")
-                broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
+                order_res = broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
+                print(f"[AutopilotPaper] {pos_sym} PAPER SELL FILLED — order_id={order_res.get('order_id')} — giá {curr_p:,.0f} đ.")
                 learning_engine.run_offline_learning_cycle()
             elif pnl_pct <= -5.0:
                 print(f"[AutopilotPaper] {pos_sym} CHẠM NGƯỠNG CẮT LỖ ({pnl_pct:.2f}%). Bot tự động BÁN CẮT LỖ ẢO...")
-                broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
+                order_res = broker.place_order(pos_sym, "SELL", pos_qty, curr_p)
+                print(f"[AutopilotPaper] {pos_sym} PAPER SELL FILLED — order_id={order_res.get('order_id')} — giá {curr_p:,.0f} đ.")
                 learning_engine.run_offline_learning_cycle()
             else:
                 with connect(broker.db_path) as conn:
