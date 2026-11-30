@@ -2,6 +2,7 @@ import json
 from data.db import connect
 import datetime
 import os
+import threading
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import pandas as pd
@@ -11,15 +12,21 @@ class RecommendationTracker:
     """Theo dõi các mã cổ phiếu được đề xuất mua liên tục trong 14 ngày.
     Đánh giá kết quả Thắng/Thua, phân tích nguyên nhân và cung cấp dữ liệu cho Bot tự học."""
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: Optional[str] = None, initialize: bool = True):
         if db_path is None:
             project_root = Path(__file__).resolve().parent.parent
             self.db_path = os.getenv("DATABASE_URL", "")
         else:
             self.db_path = str(db_path)
-        self.init_db()
+        if initialize:
+            self.init_db()
 
     def init_db(self):
+        db_key = self.db_path
+        with self._init_lock:
+            if db_key in self._initialized_databases:
+                return
+
         with connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("""
@@ -49,6 +56,9 @@ class RecommendationTracker:
                 );
             """)
             conn.commit()
+
+        with self._init_lock:
+            self._initialized_databases.add(db_key)
 
     def enroll_candidate(
         self,
@@ -373,4 +383,7 @@ class RecommendationTracker:
             conn.commit()
 
 
+
+    _initialized_databases = set()
+    _init_lock = threading.Lock()
 

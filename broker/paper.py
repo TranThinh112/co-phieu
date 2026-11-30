@@ -9,9 +9,9 @@ from data.storage import StorageEngine
 class PaperBroker(BaseBrokerAdapter):
     """Fully functional Paper Trading Simulator backed by PostgreSQL."""
 
-    def __init__(self, db_path: str | None = None, initial_cash: float = 100000000.0):
+    def __init__(self, db_path: str | None = None, initial_cash: float = 100000000.0, initialize: bool = True):
         self.db_path = db_path or os.getenv("DATABASE_URL", "")
-        self.storage = StorageEngine(self.db_path)
+        self.storage = StorageEngine(self.db_path, initialize=initialize)
         self.initial_cash = initial_cash
         self._init_account()
 

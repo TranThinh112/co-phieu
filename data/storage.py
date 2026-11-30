@@ -2,6 +2,7 @@ from data.db import connect
 import json
 import datetime
 import os
+import threading
 import pandas as pd
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -9,11 +10,20 @@ from typing import List, Dict, Any, Optional
 class StorageEngine:
     """Manages PostgreSQL persistent storage for scan results and trading data."""
 
-    def __init__(self, db_path: Optional[str] = None):
+    _initialized_databases = set()
+    _init_lock = threading.Lock()
+
+    def __init__(self, db_path: Optional[str] = None, initialize: bool = True):
         self.db_path = db_path or os.getenv("DATABASE_URL") or "postgresql://localhost/postgres"
-        self._init_tables()
+        if initialize:
+            self._init_tables()
 
     def _init_tables(self):
+        db_key = self.db_path
+        with self._init_lock:
+            if db_key in self._initialized_databases:
+                return
+
         with connect(self.db_path) as conn:
             cursor = conn.cursor()
             
@@ -158,6 +168,9 @@ class StorageEngine:
             """)
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_trade_plans_symbol ON trade_plans(symbol)")
             conn.commit()
+
+        with self._init_lock:
+            self._initialized_databases.add(db_key)
 
     def save_scan_run(self, run_id: str, results_df: pd.DataFrame, provider_type: str = "public_api", is_synthetic: bool = False):
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

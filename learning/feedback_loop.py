@@ -23,14 +23,23 @@ class SelfLearningEngine:
     def compute_performance_metrics(self) -> Dict[str, Any]:
         """Tính toán các chỉ số hiệu suất tổng thể từ các khuyến nghị đã hoàn thành."""
         with connect(self.db_path) as conn:
-            query = """
-                SELECT outcome, return_pct, days_tracked, rule_score
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    COUNT(*) AS total_trades,
+                    COUNT(*) FILTER (WHERE outcome LIKE 'THANG%%') AS wins,
+                    COUNT(*) FILTER (WHERE outcome LIKE 'THUA%%') AS losses,
+                    COALESCE(AVG(return_pct) FILTER (WHERE outcome LIKE 'THANG%%'), 0),
+                    COALESCE(AVG(return_pct) FILTER (WHERE outcome LIKE 'THUA%%'), 0),
+                    COALESCE(SUM(return_pct) FILTER (WHERE outcome LIKE 'THANG%%'), 0),
+                    COALESCE(SUM(return_pct) FILTER (WHERE outcome LIKE 'THUA%%'), 0),
+                    COALESCE(AVG(days_tracked), 0)
                 FROM tracked_recommendations
                 WHERE status != 'DANG_THEO_DOI'
-            """
-            df = pd.read_sql_query(query, conn)
+            """)
+            total_trades, wins, losses, avg_win, avg_loss, total_win_gains, total_loss_sum, avg_days = cursor.fetchone()
 
-        if df.empty:
+        if not total_trades:
             return {
                 "total_closed_trades": 0,
                 "wins": 0,
@@ -42,18 +51,11 @@ class SelfLearningEngine:
                 "avg_holding_days": 0.0
             }
 
-        wins_df = df[df["outcome"].str.startswith("THANG")]
-        losses_df = df[df["outcome"].str.startswith("THUA")]
-
-        total_trades = len(df)
-        wins = len(wins_df)
-        losses = len(losses_df)
         win_rate = round((wins / total_trades) * 100.0, 1) if total_trades > 0 else 0.0
-        avg_win = round(float(wins_df["return_pct"].mean()), 2) if not wins_df.empty else 0.0
-        avg_loss = round(float(losses_df["return_pct"].mean()), 2) if not losses_df.empty else 0.0
-
-        total_win_gains = float(wins_df["return_pct"].sum()) if not wins_df.empty else 0.0
-        total_loss_drops = abs(float(losses_df["return_pct"].sum())) if not losses_df.empty else 1.0
+        avg_win = round(float(avg_win or 0.0), 2)
+        avg_loss = round(float(avg_loss or 0.0), 2)
+        total_win_gains = float(total_win_gains or 0.0)
+        total_loss_drops = abs(float(total_loss_sum or 0.0)) or 1.0
         profit_factor = round(total_win_gains / total_loss_drops, 2) if total_loss_drops > 0 else total_win_gains
 
         return {
@@ -64,7 +66,7 @@ class SelfLearningEngine:
             "avg_win_pct": avg_win,
             "avg_loss_pct": avg_loss,
             "profit_factor": profit_factor,
-            "avg_holding_days": round(float(df["days_tracked"].mean()), 1)
+            "avg_holding_days": round(float(avg_days or 0.0), 1)
         }
 
     def analyze_factors_effectiveness(self) -> List[Dict[str, Any]]:

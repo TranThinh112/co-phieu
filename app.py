@@ -2,6 +2,9 @@ import sys
 import os
 import datetime
 import json
+import html as html_lib
+import threading
+import time
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
@@ -32,38 +35,46 @@ st.markdown("""
     .news-card { background-color: #131b26; border: 1px solid #233044; border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
     .news-card:hover { border-color: #3b82f6; }
     .quick-pill-label { font-size: 0.82rem; color: #94a3b8; font-weight: 600; margin-bottom: 6px; }
+    .fast-table-wrap { overflow-x: auto; border: 1px solid #233044; border-radius: 8px; }
+    table.fast-table { width: 100%; border-collapse: collapse; color: #e2e8f0; font-size: 0.82rem; }
+    table.fast-table th { background: #172033; color: #cbd5e1; font-weight: 700; text-align: left; padding: 8px 10px; white-space: nowrap; }
+    table.fast-table td { border-top: 1px solid #233044; padding: 8px 10px; vertical-align: top; }
+    table.fast-table tr:nth-child(even) td { background: #101827; }
+    table.portfolio-table { table-layout: fixed; min-width: 1280px; }
+    table.portfolio-table th, table.portfolio-table td { overflow: hidden; }
+    table.portfolio-table th:nth-child(1), table.portfolio-table td:nth-child(1) { width: 4%; }
+    table.portfolio-table th:nth-child(2), table.portfolio-table td:nth-child(2) { width: 5%; }
+    table.portfolio-table th:nth-child(3), table.portfolio-table td:nth-child(3) { width: 7%; }
+    table.portfolio-table th:nth-child(4), table.portfolio-table td:nth-child(4) { width: 7%; }
+    table.portfolio-table th:nth-child(5), table.portfolio-table td:nth-child(5) { width: 8%; }
+    table.portfolio-table th:nth-child(6), table.portfolio-table td:nth-child(6) { width: 6%; }
+    table.portfolio-table th:nth-child(7), table.portfolio-table td:nth-child(7) { width: 7%; }
+    table.portfolio-table th:nth-child(8), table.portfolio-table td:nth-child(8) { width: 11%; }
+    table.portfolio-table th:nth-child(9), table.portfolio-table td:nth-child(9),
+    table.portfolio-table th:nth-child(10), table.portfolio-table td:nth-child(10),
+    table.portfolio-table th:nth-child(11), table.portfolio-table td:nth-child(11),
+    table.portfolio-table th:nth-child(12), table.portfolio-table td:nth-child(12),
+    table.portfolio-table th:nth-child(13), table.portfolio-table td:nth-child(13) { width: 7%; }
+    table.portfolio-table th:nth-child(14), table.portfolio-table td:nth-child(14) { width: 16%; }
+    table.portfolio-table .cell-clamp-2, table.portfolio-table .cell-clamp-4 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; cursor: help; }
+    table.portfolio-table .cell-clamp-2 { -webkit-line-clamp: 2; }
+    table.portfolio-table .cell-clamp-4 { -webkit-line-clamp: 4; line-height: 1.35; }
+    @media (max-width: 900px) {
+        table.portfolio-table { font-size: 0.76rem; }
+        table.portfolio-table th, table.portfolio-table td { padding: 6px 7px; }
+    }
 </style>
 """, unsafe_allow_html=True)
 
 from universe.stock_universe import StockUniverse
-from data.providers.vnstock_provider import VnstockProvider
-from data.providers.yfinance_provider import YFinanceProvider
-from data.providers.synthetic_provider import SyntheticDataProvider
-from data.providers.csv_provider import CsvDataProvider
-from data.downloader import DataDownloader
 from data.storage import StorageEngine
+from data.db import connect
 from data.news import NewsProvider
-from scanner.orchestrator import MarketScanner
-from scanner.explanations import SignalExplanations
-from reports.export import ReportExporter
-from models.predict import ModelPredictor
-from models.model_registry import ModelRegistry
-from models.train import ModelTrainer
-from backtest.engine import BacktestEngine
 from broker.paper import PaperBroker
-from broker.vndirect import VNDirectAdapter
-from features.technical import TechnicalFeatures
-from features.momentum import MomentumFeatures
-from features.volatility import VolatilityFeatures
-from features.liquidity import LiquidityFeatures
-from strategies.trend_following import TrendFollowingStrategy
-from strategies.breakout import BreakoutStrategy
-from strategies.relative_strength import RelativeStrengthStrategy
 from learning.tracker import RecommendationTracker
 from learning.feedback_loop import SelfLearningEngine
 from strategies.exit_strategy import ExitAdvisor
 from features.limit_price import LimitPricePredictor
-from features.candlestick import CandlestickAnalyzer
 from automation.session_manager import MarketSessionManager, is_market_open_now, get_market_session_status
 from automation.scheduler import MarketAutopilotScheduler, start_background_scheduler
 
@@ -202,6 +213,69 @@ def style_table_colors(df: pd.DataFrame, target_columns=None):
             return df.style.map(color_cell, subset=valid_cols)
     return df.style.map(color_cell)
 
+
+def render_fast_table(df: pd.DataFrame, table_class: str = "fast-table") -> None:
+    """Render read-only dashboard tables without the heavier dataframe widget."""
+    if df is None or df.empty:
+        return
+    if "portfolio-table" in table_class:
+        headers = "".join(f"<th>{html_lib.escape(str(column))}</th>" for column in df.columns)
+        rows = []
+        for values in df.itertuples(index=False, name=None):
+            cells = []
+            for index, value in enumerate(values, start=1):
+                text = html_lib.escape(str(value))
+                clamp = " cell-clamp-2" if index == 8 else (" cell-clamp-4" if index == 14 else "")
+                cells.append(f"<td><div class=\"{clamp.strip()}\" title=\"{text}\">{text}</div></td>")
+            rows.append(f"<tr>{''.join(cells)}</tr>")
+        html = f'<table class="{table_class}" border="0"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+    else:
+        html = df.to_html(index=False, escape=True, classes=table_class, border=0)
+    st.markdown(f'<div class="fast-table-wrap">{html}</div>', unsafe_allow_html=True)
+
+
+@st.fragment
+def render_dca_form(saved_user_positions, storage, df_results, scanner) -> None:
+    """Keep DCA input changes inside a small fragment instead of rerunning the page."""
+    user_symbols_list = [up["symbol"] for up in saved_user_positions]
+    if not user_symbols_list:
+        st.info("💡 Chưa có mã nào trong danh mục. Hãy chuyển sang tab '➕ Thêm Mã Mới Nắm Giữ' để nhập mã đầu tiên.")
+        return
+
+    with st.form("dca_buy_form", clear_on_submit=False, border=False):
+        cb1, cb2, cb3, cb4 = st.columns([1.4, 1.2, 1.1, 1.3])
+        buy_sym = cb1.selectbox("Chọn mã mua thêm:", user_symbols_list, key="sel_dca_sym")
+        cur_pos = next((p for p in saved_user_positions if p["symbol"] == buy_sym), None)
+        c_old_qty = int(cur_pos["quantity"]) if cur_pos else 0
+        c_old_price = float(cur_pos["avg_buy_price"]) if cur_pos else 0.0
+
+        # Use the cached scan value; never open a DB/API connection while editing.
+        auto_market_p = get_current_stock_price(buy_sym, df_results, scanner) or c_old_price
+        buy_price = cb2.number_input("Giá Mua Khớp Lệnh (VNĐ):", value=float(auto_market_p), step=100.0, key="num_dca_price")
+        buy_qty = cb3.number_input("Số Lượng Mua:", value=100, step=10, min_value=1, key="num_dca_qty")
+        inc_fee = cb1.checkbox("⚡ Tự động tính phí giao dịch & thuế CTCK (0.15%)", value=True, key="chk_dca_fee")
+        submitted_buy = cb4.form_submit_button("🟢 Xác Nhận Mua Thêm", type="primary", use_container_width=True)
+
+    fee_pct = 0.0015 if inc_fee else 0.0
+    sim_new_qty = c_old_qty + int(buy_qty)
+    sim_added_cost = int(buy_qty) * float(buy_price) * (1.0 + fee_pct)
+    sim_new_avg = StorageEngine.normalize_broker_price(((c_old_qty * c_old_price) + sim_added_cost) / sim_new_qty) if sim_new_qty > 0 else StorageEngine.normalize_broker_price(float(buy_price))
+    delta_price = sim_new_avg - c_old_price
+    delta_color = "#10b981" if delta_price < 0 else "#ef4444"
+
+    if submitted_buy:
+        res_buy = storage.execute_user_buy(buy_sym, int(buy_qty), float(buy_price), fee_rate=fee_pct, note="Mua them DCA")
+        st.session_state.pop("cached_styled_exit", None)
+        st.session_state.pop("_last_user_tag", None)
+        st.success(f"✅ Đã mua thêm {int(buy_qty):,} CP {buy_sym} tại {buy_price:,.0f} đ (Phí: {fee_pct*100:.2f}%)! Giá vốn TB mới: {res_buy['new_avg_price']:,.0f} đ (Tổng: {res_buy['new_qty']:,} CP)")
+        st.rerun()
+
+    st.markdown(f"""
+    <div style="background:#131c2b; border:1px solid #1e3a8a; border-left:4px solid {delta_color}; border-radius:6px; padding:10px 14px; margin-top:8px; font-size:0.9rem; color:#e2e8f0;">
+        💡 <strong>Hiện tại:</strong> {c_old_qty:,} CP @ {c_old_price:,.0f} đ &nbsp;➡️&nbsp; <strong>Sau mua thêm:</strong> {sim_new_qty:,} CP @ <strong>{sim_new_avg:,.0f} đ</strong> (Giá vốn thay đổi: <span style="color:{delta_color}; font-weight:bold;">{delta_price:+,.0f} đ</span> | Đã gồm phí CTCK: {fee_pct*100:.2f}% )
+    </div>
+    """, unsafe_allow_html=True)
+
 @st.cache_data(ttl=180, show_spinner=False)
 def get_cached_stock_price(symbol: str) -> float:
     try:
@@ -215,6 +289,287 @@ def get_cached_stock_price(symbol: str) -> float:
     except Exception:
         pass
     return None
+
+
+@st.cache_resource(show_spinner=False)
+def get_shared_storage(db_path: str = "") -> StorageEngine:
+    """Reuse one schema-initialized storage object across browser sessions."""
+    # Production databases are initialized by the worker/deploy process.
+    # Avoid replaying the seed scan on every fresh dashboard process.
+    return StorageEngine(db_path or None, initialize=False)
+
+
+@st.cache_resource(show_spinner=False)
+def get_shared_paper_broker(db_path: str) -> PaperBroker:
+    return PaperBroker(db_path=db_path, initialize=False)
+
+
+@st.cache_resource(show_spinner=False)
+def get_shared_tracker(db_path: str) -> RecommendationTracker:
+    tracker_obj = RecommendationTracker(db_path=db_path, initialize=False)
+    tracker_obj.seed_initial_knowledge()
+    return tracker_obj
+
+
+@st.cache_resource(show_spinner=False)
+def get_shared_learning_engine(db_path: str) -> SelfLearningEngine:
+    return SelfLearningEngine(db_path=db_path)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_cached_market_session_status() -> dict:
+    """Avoid querying learning metrics on every Streamlit widget rerun."""
+    return get_market_session_status()
+
+
+@st.cache_resource(show_spinner=False)
+def get_process_session_status_cache() -> dict:
+    """Share weekend learning metrics between browser sessions."""
+    return {"loaded_at": 0.0, "status": None, "lock": threading.Lock()}
+
+
+def get_shared_market_session_status() -> dict:
+    cache = get_process_session_status_cache()
+    now = time.monotonic()
+    if cache["status"] is not None and now - cache["loaded_at"] < 300.0:
+        return cache["status"]
+    with cache["lock"]:
+        now = time.monotonic()
+        if cache["status"] is None or now - cache["loaded_at"] >= 300.0:
+            cache["status"] = get_market_session_status()
+            cache["loaded_at"] = time.monotonic()
+        return cache["status"]
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_user_positions(db_path: str) -> list:
+    return StorageEngine(db_path).get_user_positions()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_tracked_positions(db_path: str) -> pd.DataFrame:
+    return RecommendationTracker(db_path=db_path).get_active_recommendations()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_paper_positions(db_path: str) -> list:
+    return PaperBroker(db_path=db_path).get_positions()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_paper_balance(db_path: str) -> dict:
+    return PaperBroker(db_path=db_path).get_account_balance()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_trade_plans(db_path: str) -> pd.DataFrame:
+    return StorageEngine(db_path).get_latest_trade_plans()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_run_summary(db_path: str) -> dict:
+    return StorageEngine(db_path).get_latest_run_summary()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_dashboard_snapshot(db_path: str) -> dict:
+    """Load dashboard read models through one PostgreSQL connection."""
+    with connect(db_path) as conn:
+        cur = conn.cursor()
+
+        def fetch_frame(query, params=None, columns=()):
+            """Build small dashboard dataframes without pandas DB-API warnings."""
+            cur.execute(query, params or ())
+            rows = cur.fetchall()
+            return pd.DataFrame(rows, columns=list(columns))
+
+        cur.execute("SELECT id, symbol, quantity, avg_buy_price, note, created_at, updated_at FROM user_positions ORDER BY updated_at DESC")
+        user_positions = [
+            {
+                "id": row[0], "symbol": row[1], "quantity": row[2],
+                "avg_buy_price": StorageEngine.normalize_broker_price(row[3]),
+                "note": row[4] or "", "created_at": row[5], "updated_at": row[6],
+            }
+            for row in cur.fetchall()
+        ]
+
+        tracked_cols = [
+            "id", "symbol", "recommendation_date", "entry_price", "current_price",
+            "return_pct", "days_tracked", "stop_loss", "take_profit_1", "take_profit_2",
+            "rule_score", "status", "outcome", "positive_factors",
+        ]
+        tracked = fetch_frame(
+            """SELECT id, symbol, recommendation_date, entry_price, current_price,
+                      return_pct, days_tracked, stop_loss, take_profit_1, take_profit_2,
+                      rule_score, status, outcome, positive_factors
+               FROM tracked_recommendations
+               WHERE status = 'DANG_THEO_DOI'
+               ORDER BY recommendation_date DESC, return_pct DESC""",
+            columns=tracked_cols,
+        )
+
+        cur.execute("""SELECT id, symbol, side, quantity, price, old_avg_price, new_avg_price,
+                              realized_pnl, pnl_pct, trade_time, note
+                       FROM user_trade_history
+                       ORDER BY trade_time DESC, id DESC LIMIT 30""")
+        history_cols = ["id", "symbol", "side", "quantity", "price", "old_avg_price", "new_avg_price", "realized_pnl", "pnl_pct", "trade_time", "note"]
+        trade_history = [dict(zip(history_cols, row)) for row in cur.fetchall()]
+
+        cur.execute("SELECT symbol, quantity, avg_buy_price, current_price, updated_at FROM paper_positions WHERE quantity > 0")
+        paper_positions = []
+        for symbol, quantity, avg_price, current_price, updated_at in cur.fetchall():
+            pnl = (current_price - avg_price) * quantity
+            pnl_pct = ((current_price - avg_price) / avg_price * 100.0) if avg_price > 0 else 0.0
+            paper_positions.append({
+                "symbol": symbol, "quantity": quantity, "avg_buy_price": avg_price,
+                "current_price": current_price, "market_value": quantity * current_price,
+                "unrealized_pnl": round(pnl, 2), "unrealized_pnl_pct": round(pnl_pct, 2),
+                "updated_at": updated_at,
+            })
+
+        portfolio_symbols = sorted({
+            str(position["symbol"]).strip().upper() for position in user_positions
+        } | {
+            str(symbol).strip().upper() for symbol in tracked["symbol"].tolist()
+        } | {
+            str(position["symbol"]).strip().upper() for position in paper_positions
+        })
+        saved_close_prices = {}
+
+        cur.execute("SELECT symbol, quantity, avg_buy_price, current_price FROM paper_positions")
+        total_pos_val = sum(row[1] * row[3] for row in cur.fetchall())
+        cur.execute("SELECT side, quantity, price FROM paper_orders WHERE status = 'FILLED'")
+        cash = 100000000.0
+        for side, quantity, price in cur.fetchall():
+            cash += -(quantity * price * 1.001) if str(side).upper() == "BUY" else (quantity * price * 0.998)
+        paper_balance = {
+            "cash": round(max(0.0, cash), 2),
+            "portfolio_value": round(total_pos_val, 2),
+            "total_equity": round(cash + total_pos_val, 2),
+            "currency": "VND", "mode": "PAPER",
+        }
+
+        cur.execute("SELECT run_id FROM scan_runs ORDER BY is_synthetic ASC, timestamp DESC LIMIT 1")
+        latest_run = cur.fetchone()
+        latest_run_id = latest_run[0] if latest_run else None
+        if latest_run_id:
+            # Keep the dashboard read model narrow. Large news/risk payloads are
+            # useful for exports, but they needlessly delay the first table render.
+            scan_cols = [
+                "symbol", "exchange", "close_price", "price_change", "avg_volume_20d",
+                "trend", "rs_index", "rsi", "volume_ratio", "breakout_status",
+                "rule_score", "category", "positive_factors", "risk_level",
+            ]
+            scan_results = fetch_frame(
+                """SELECT symbol, exchange, close_price, price_change, avg_volume_20d,
+                          trend, rs_index, rsi, volume_ratio, breakout_status,
+                          rule_score, category, positive_factors, risk_level
+                   FROM scan_results WHERE run_id = %s""",
+                (latest_run_id,),
+                scan_cols,
+            )
+            # Dashboard only needs the decision count; do not serialize the
+            # full 1,000+ row trade-plan payload on every Streamlit render.
+            plans = fetch_frame(
+                "SELECT decision FROM trade_plans WHERE scan_run_id = %s",
+                (latest_run_id,),
+                ["decision"],
+            )
+            cur.execute("SELECT run_id, timestamp, symbols_count, provider_type, is_synthetic FROM scan_runs WHERE run_id = %s", (latest_run_id,))
+            run_row = cur.fetchone()
+            cur.execute("SELECT trend, close_price, price_change FROM scan_results WHERE run_id = %s", (latest_run_id,))
+            scan_rows = cur.fetchall()
+            if portfolio_symbols:
+                cur.execute(
+                    "SELECT symbol, close_price FROM scan_results WHERE run_id = %s AND symbol = ANY(%s)",
+                    (latest_run_id, portfolio_symbols),
+                )
+                saved_close_prices = {
+                    str(symbol).strip().upper(): float(close_price)
+                    for symbol, close_price in cur.fetchall()
+                    if close_price is not None and float(close_price) > 0
+                }
+        else:
+            scan_results = pd.DataFrame()
+            plans = pd.DataFrame()
+            run_row = None
+            scan_rows = []
+        if plans.empty:
+            plans = fetch_frame(
+                "SELECT decision FROM trade_plans ORDER BY created_at DESC, symbol LIMIT 30",
+                columns=["decision"],
+            )
+
+        uptrends = sum(1 for row in scan_rows if "Tăng" in str(row[0]) or "Uptrend" in str(row[0]))
+        total = len(scan_rows) or 1
+        pct_uptrend = round((uptrends / total) * 100.0, 1)
+        summary = {}
+        if run_row:
+            summary = {
+                "run_id": run_row[0], "timestamp": run_row[1], "symbols_count": len(scan_rows),
+                "provider_type": run_row[3], "is_synthetic": bool(run_row[4]),
+                "pct_above_sma20": pct_uptrend, "pct_above_sma50": pct_uptrend,
+                "regime": "Bullish (Xu hướng Tăng mạnh)" if pct_uptrend >= 60 else ("Bearish (Xu hướng Giảm giá)" if pct_uptrend <= 40 else "Sideways (Đi ngang)"),
+            }
+        return {
+            "user_positions": user_positions, "tracked": tracked,
+            "paper_positions": paper_positions, "paper_balance": paper_balance,
+            "trade_plans": plans, "summary": summary, "scan_results": scan_results,
+            "trade_history": trade_history, "saved_close_prices": saved_close_prices,
+        }
+
+
+@st.cache_resource(show_spinner=False)
+def get_process_dashboard_cache() -> dict:
+    """Share the read model between browser sessions in this Streamlit process."""
+    return {"loaded_at": 0.0, "snapshot": None, "lock": threading.Lock()}
+
+
+def get_shared_dashboard_snapshot(db_path: str) -> dict:
+    """Avoid repeating a slow Railway DB handshake for every browser session."""
+    cache = get_process_dashboard_cache()
+    now = time.monotonic()
+    if cache["snapshot"] is not None and now - cache["loaded_at"] < 120.0:
+        return cache["snapshot"]
+
+    with cache["lock"]:
+        now = time.monotonic()
+        if cache["snapshot"] is None or now - cache["loaded_at"] >= 120.0:
+            cache["snapshot"] = get_dashboard_snapshot(db_path)
+            cache["loaded_at"] = time.monotonic()
+        return cache["snapshot"]
+
+
+class LazyMarketScanner:
+    """Load provider/scanner dependencies only when a feature actually uses them."""
+
+    def __init__(self, provider_choice: str, universe):
+        self.provider_choice = provider_choice
+        self.universe = universe
+        self._scanner = None
+
+    def _get(self):
+        if self._scanner is None:
+            if self.provider_choice == "Dữ liệu Mẫu (Unit Test)":
+                from data.providers.synthetic_provider import SyntheticDataProvider
+                provider = SyntheticDataProvider(self.universe)
+            elif self.provider_choice == "File CSV Cục Bộ":
+                from data.providers.csv_provider import CsvDataProvider
+                provider = CsvDataProvider(universe=self.universe)
+            elif self.provider_choice == "Public API (Yahoo Finance .VN)":
+                from data.providers.yfinance_provider import YFinanceProvider
+                provider = YFinanceProvider(self.universe)
+            else:
+                from data.providers.vnstock_provider import VnstockProvider
+                provider = VnstockProvider(self.universe)
+            from scanner.orchestrator import MarketScanner
+            self._scanner = MarketScanner(provider=provider)
+        return self._scanner
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
 def get_current_stock_price(symbol: str, df_results: pd.DataFrame, scanner_obj=None) -> float:
     """Lấy thị giá mới nhất cho mã cổ phiếu từ scan_results hoặc downloader API trực tiếp."""
     sym = str(symbol).strip().upper()
@@ -222,29 +577,33 @@ def get_current_stock_price(symbol: str, df_results: pd.DataFrame, scanner_obj=N
         return None
     # 1. Ưu tiên tra cứu từ kết quả quét hôm nay
     if df_results is not None and not df_results.empty and "symbol" in df_results.columns:
-        m = df_results[df_results["symbol"] == sym]
-        if not m.empty and "close_price" in m.columns:
+        price_map = st.session_state.get("_dashboard_scan_price_map")
+        if price_map is None or price_map.get("_frame_id") != id(df_results):
+            price_map = {
+                "_frame_id": id(df_results),
+                **{
+                    str(row_symbol).strip().upper(): float(row_price)
+                    for row_symbol, row_price in zip(
+                        df_results["symbol"],
+                        df_results["close_price"] if "close_price" in df_results.columns else [],
+                    )
+                    if pd.notna(row_price) and float(row_price) > 0
+                },
+            }
+            st.session_state["_dashboard_scan_price_map"] = price_map
+        if sym in price_map:
             try:
-                p = float(m.iloc[0]["close_price"])
-                if p > 0:
-                    return p
+                return float(price_map[sym])
             except Exception:
                 pass
 
-    # Fall back to the latest persisted close from PostgreSQL. This keeps
-    # weekend/off-hours valuation and DCA pricing based on the last session.
-    saved_cache = st.session_state.setdefault("_saved_close_price_cache", {})
-    if sym not in saved_cache:
-        try:
-            saved_cache[sym] = st.session_state.storage.get_last_saved_close_price(sym)
-        except Exception:
-            saved_cache[sym] = None
-    saved_p = saved_cache.get(sym)
-    if saved_p is not None and saved_p > 0:
-        return float(saved_p)
+    saved_snapshot_prices = st.session_state.get("_dashboard_snapshot", {}).get("saved_close_prices", {})
+    saved_snapshot_price = saved_snapshot_prices.get(sym)
+    if saved_snapshot_price is not None and saved_snapshot_price > 0:
+        return float(saved_snapshot_price)
 
     # Never make a network request while editing the dashboard outside a live
-    # session. The last scan/position price is sufficient until the next session.
+    # session. The current scan snapshot is sufficient until the next session.
     if not is_market_open_now():
         return None
 
@@ -282,24 +641,26 @@ provider_choice = st.sidebar.selectbox(
 )
 
 if "storage" not in st.session_state:
-    st.session_state.storage = StorageEngine()
+    st.session_state.storage = get_shared_storage()
 storage = st.session_state.storage
-if not st.session_state.get("_initial_market_data_seeded", False):
-    storage.seed_initial_market_data_if_empty()
-    st.session_state._initial_market_data_seeded = True
 
 if "paper_broker" not in st.session_state:
-    st.session_state.paper_broker = PaperBroker()
+    st.session_state.paper_broker = get_shared_paper_broker(storage.db_path)
 paper_broker = st.session_state.paper_broker
 
 if "tracker" not in st.session_state:
-    st.session_state.tracker = RecommendationTracker(db_path=storage.db_path)
-    st.session_state.tracker.seed_initial_knowledge()
+    st.session_state.tracker = get_shared_tracker(storage.db_path)
 tracker = st.session_state.tracker
 
 if "learning_engine" not in st.session_state:
-    st.session_state.learning_engine = SelfLearningEngine(db_path=storage.db_path)
+    st.session_state.learning_engine = get_shared_learning_engine(storage.db_path)
 learning_engine = st.session_state.learning_engine
+snapshot_now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+snapshot_loaded_at = float(st.session_state.get("_dashboard_snapshot_loaded_at", 0.0))
+if "_dashboard_snapshot" not in st.session_state or snapshot_now - snapshot_loaded_at >= 120.0:
+    st.session_state["_dashboard_snapshot"] = get_shared_dashboard_snapshot(storage.db_path)
+    st.session_state["_dashboard_snapshot_loaded_at"] = snapshot_now
+dashboard_snapshot = st.session_state["_dashboard_snapshot"]
 
 # The dedicated Railway worker owns the scheduler. Keep the web process read-only
 # so opening or refreshing the dashboard cannot trigger background work or APIs.
@@ -309,17 +670,8 @@ else:
     autopilot = None
 st.session_state.autopilot_scheduler = autopilot
 
-if provider_choice == "Dữ liệu Mẫu (Unit Test)":
-    provider = SyntheticDataProvider(st.session_state.universe)
-elif provider_choice == "File CSV Cục Bộ":
-    provider = CsvDataProvider(universe=st.session_state.universe)
-elif provider_choice == "Public API (Yahoo Finance .VN)":
-    provider = YFinanceProvider(st.session_state.universe)
-else:
-    provider = VnstockProvider(st.session_state.universe)
-
 if "scanner" not in st.session_state or st.session_state.get("_last_provider") != provider_choice:
-    st.session_state.scanner = MarketScanner(provider=provider)
+    st.session_state.scanner = LazyMarketScanner(provider_choice, st.session_state.universe)
     st.session_state._last_provider = provider_choice
 scanner = st.session_state.scanner
 
@@ -328,6 +680,13 @@ def refresh_live_portfolio_prices():
     # Outside a trading session, keep the dashboard fast and avoid market API calls.
     if not is_market_open_now():
         return
+    # Widget interactions rerun the script; do not refetch every held symbol
+    # on each keystroke or button state change.
+    now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    last_refresh = float(st.session_state.get("_live_portfolio_refresh_at", 0.0))
+    if now - last_refresh < 60.0:
+        return
+    st.session_state["_live_portfolio_refresh_at"] = now
     symbols = set(tracker.get_active_recommendations().get("symbol", []))
     symbols.update(p["symbol"] for p in paper_broker.get_positions())
     price_map = {}
@@ -348,12 +707,12 @@ if "news_provider" not in st.session_state:
 news_provider = st.session_state.news_provider
 
 if st.session_state.scan_results.empty:
-    latest_df = storage.get_latest_scan_results()
+    latest_df = dashboard_snapshot["scan_results"]
     if not latest_df.empty:
         st.session_state.scan_results = latest_df
 
 if "latest_summary" not in st.session_state or not st.session_state.latest_summary:
-    st.session_state.latest_summary = storage.get_latest_run_summary()
+    st.session_state.latest_summary = dashboard_snapshot["summary"]
 
 latest_summary = st.session_state.latest_summary
 if not st.session_state.regime_info and latest_summary:
@@ -374,7 +733,12 @@ st.sidebar.markdown(f"""
 """, unsafe_allow_html=True)
 
 st.sidebar.markdown("#### 🤖 Khung Giờ Hoạt Động (Tiết Kiệm API)")
-session_st = get_market_session_status()
+session_now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+session_loaded_at = float(st.session_state.get("_session_status_loaded_at", 0.0))
+if "_session_status" not in st.session_state or session_now - session_loaded_at >= 300.0:
+    st.session_state["_session_status"] = get_shared_market_session_status()
+    st.session_state["_session_status_loaded_at"] = session_now
+session_st = st.session_state["_session_status"]
 learn_info = session_st.get("learning_details")
 learn_snippet = f"<span style='color:#c084fc; font-size:0.77rem; font-weight:600;'>🧠 Tự học: Đang chạy ({learn_info.get('closed_trades', 0)} lệnh, Win rate {learn_info.get('win_rate_pct', 0.0)}%)</span><br>" if learn_info else ""
 
@@ -450,7 +814,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
             st.session_state.regime_info = st.session_state.latest_summary
             st.success("Đã hoàn tất quét cập nhật thị trường!")
             st.rerun()
-    curr_sess = get_market_session_status()
+    curr_sess = session_st
     st.markdown(f"""
     <div style="background:#131b26; border:1px solid #233044; border-left:4px solid {curr_sess['badge_color']}; border-radius:8px; padding:10px 16px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
@@ -467,8 +831,8 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
     regime_vn = translate_trend(raw_regime)
     pct_20 = st.session_state.regime_info.get("pct_above_sma20", 0.0)
     df_results = st.session_state.scan_results
-    bal = paper_broker.get_account_balance()
-    trade_plans = storage.get_latest_trade_plans()
+    bal = dashboard_snapshot["paper_balance"]
+    trade_plans = dashboard_snapshot["trade_plans"]
     buy_candidates = trade_plans[trade_plans["decision"] == "BUY_CANDIDATE"] if not trade_plans.empty else pd.DataFrame()
     high_count = len(df_results[df_results["rule_score"] >= 65]) if not df_results.empty else 0
 
@@ -529,7 +893,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
             vol_dict[r_v["symbol"]] = float(r_v.get("avg_volume_20d", 0))
 
     try:
-        active_tracked_all = tracker.get_active_recommendations()
+        active_tracked_all = dashboard_snapshot["tracked"]
         if not active_tracked_all.empty:
             for _, tr_row in active_tracked_all.iterrows():
                 tr_sym = tr_row["symbol"]
@@ -720,14 +1084,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
             })
 
         df_opp = pd.DataFrame(opp_list)
-        if "cached_styled_opp" not in st.session_state or st.session_state.get("_last_opp_count") != len(df_opp):
-            st.session_state.cached_styled_opp = style_table_colors(df_opp, target_columns=["Thay Đổi", "Dự Báo Phiên Tới (Trần / Sàn)", "Khuyến Nghị Mua"])
-            st.session_state._last_opp_count = len(df_opp)
-        st.dataframe(
-            st.session_state.cached_styled_opp,
-            use_container_width=True,
-            height=340
-        )
+        render_fast_table(df_opp)
     else:
         st.info("Chưa có dữ liệu quét trong Database. Hãy bấm quét lại ở cuối trang.")
 
@@ -738,9 +1095,9 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
     st.subheader("💼 QUẢN LÝ DANH MỤC NẮM GIỮ & CỐ VẤN CHỐT LỜI / CẮT LỖ TỰ ĐỘNG")
     st.caption("Quản trị các vị thế cổ phiếu bạn đang nắm giữ. Bot tự động tính Lãi/Lỗ theo thị giá mới nhất và cố vấn chính xác thời điểm Chốt Lời (+8%, +15%) hoặc Cắt Lỗ (-5%):")
 
-    saved_user_positions = storage.get_user_positions()
-    active_tracked = tracker.get_active_recommendations()
-    paper_positions = paper_broker.get_positions()
+    saved_user_positions = dashboard_snapshot["user_positions"]
+    active_tracked = dashboard_snapshot["tracked"]
+    paper_positions = dashboard_snapshot["paper_positions"]
 
     tab_user_pos, tab_tracked_pos, tab_paper_pos = st.tabs([
         f"💼 Danh Mục Cá Nhân Của Bạn ({len(saved_user_positions)} mã)",
@@ -761,43 +1118,9 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
             # 1. SUB-TAB: MUA THEM (DCA)
             with sub_tab_buy:
                 if user_symbols_list:
-                    # Batch DCA inputs so typing a quantity does not rerun the full dashboard.
-                    with st.form("dca_buy_form", clear_on_submit=False, border=False):
-                        cb1, cb2, cb3, cb4 = st.columns([1.4, 1.2, 1.1, 1.3])
-                        buy_sym = cb1.selectbox("Chọn mã mua thêm:", user_symbols_list, key="sel_dca_sym")
-                        cur_pos = next((p for p in saved_user_positions if p["symbol"] == buy_sym), None)
-                        c_old_qty = int(cur_pos["quantity"]) if cur_pos else 0
-                        c_old_price = float(cur_pos["avg_buy_price"]) if cur_pos else 0.0
-
-                        # Use the cached scan value; do not fetch a new quote while editing the form.
-                        auto_market_p = get_current_stock_price(buy_sym, df_results, scanner) or c_old_price
-                        buy_price = cb2.number_input("Giá Mua Khớp Lệnh (VNĐ):", value=float(auto_market_p), step=100.0, key="num_dca_price")
-                        buy_qty = cb3.number_input("Số Lượng Mua:", value=100, step=10, min_value=1, key="num_dca_qty")
-                        inc_fee = cb1.checkbox("⚡ Tự động tính phí giao dịch & thuế CTCK (0.15%)", value=True, key="chk_dca_fee")
-                        submitted_buy = cb4.form_submit_button("🟢 Xác Nhận Mua Thêm", type="primary", use_container_width=True)
-
-                    fee_pct = 0.0015 if inc_fee else 0.0
-                    sim_new_qty = c_old_qty + int(buy_qty)
-                    sim_added_cost = int(buy_qty) * float(buy_price) * (1.0 + fee_pct)
-                    sim_new_avg = StorageEngine.normalize_broker_price(((c_old_qty * c_old_price) + sim_added_cost) / sim_new_qty) if sim_new_qty > 0 else StorageEngine.normalize_broker_price(float(buy_price))
-                    delta_price = sim_new_avg - c_old_price
-                    delta_color = "#10b981" if delta_price < 0 else "#ef4444"
-
-                    if submitted_buy:
-                        res_buy = storage.execute_user_buy(buy_sym, int(buy_qty), float(buy_price), fee_rate=fee_pct, note="Mua them DCA")
-                        st.session_state.pop("cached_styled_exit", None)
-                        st.session_state.pop("_last_user_tag", None)
-                        st.success(f"✅ Đã mua thêm {int(buy_qty):,} CP {buy_sym} tại {buy_price:,.0f} đ (Phí: {fee_pct*100:.2f}%)! Giá vốn TB mới: {res_buy['new_avg_price']:,.0f} đ (Tổng: {res_buy['new_qty']:,} CP)")
-                        st.rerun()
-
-                    st.markdown(f"""
-                    <div style="background:#131c2b; border:1px solid #1e3a8a; border-left:4px solid {delta_color}; border-radius:6px; padding:10px 14px; margin-top:8px; font-size:0.9rem; color:#e2e8f0;">
-                        💡 <strong>Hiện tại:</strong> {c_old_qty:,} CP @ {c_old_price:,.0f} đ &nbsp;➡️&nbsp; <strong>Sau mua thêm:</strong> {sim_new_qty:,} CP @ <strong>{sim_new_avg:,.0f} đ</strong> (Giá vốn thay đổi: <span style="color:{delta_color}; font-weight:bold;">{delta_price:+,.0f} đ</span> | Đã gồm phí CTCK: {fee_pct*100:.2f}%)
-                    </div>
-                    """, unsafe_allow_html=True)
+                    render_dca_form(saved_user_positions, storage, df_results, scanner)
                 else:
                     st.info("💡 Chưa có mã nào trong danh mục. Hãy chuyển sang tab '➕ Thêm Mã Mới Nắm Giữ' để nhập mã đầu tiên.")
-
             # 2. SUB-TAB: BAN RA (CHOT LOI / CAT LO)
             with sub_tab_sell:
                 if user_symbols_list:
@@ -989,14 +1312,10 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
                 st.session_state.cached_styled_exit = style_table_colors(df_user_exit, target_columns=tgt_cols)
                 st.session_state._last_user_tag = tag
 
-            st.dataframe(
-                st.session_state.cached_styled_exit,
-                use_container_width=True,
-                height=min(320, 50 + len(df_user_exit) * 40)
-            )
+            render_fast_table(df_user_exit, table_class="fast-table portfolio-table")
 
             # BANG NHAT KY GIAO DICH
-            trade_history = storage.get_user_trade_history(limit=30)
+            trade_history = dashboard_snapshot["trade_history"]
             if trade_history:
                 st.markdown("##### 📜 Lịch Sử Giao Dịch Đã Chốt (Mua Thêm • Bán Ra)")
                 th_rows = []
@@ -1015,11 +1334,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
                         "Ghi Chú": th.get("note", "")
                     })
                 df_th = pd.DataFrame(th_rows)
-                st.dataframe(
-                    style_table_colors(df_th, target_columns=["Lãi/Lỗ Thực Hiện", "Loại Lệnh"]),
-                    use_container_width=True,
-                    height=min(250, 50 + len(df_th) * 35)
-                )
+                render_fast_table(df_th)
 
             # THANH XOA MA TRUC DIEN
             st.markdown("##### 🗑️ Quản Lý Xóa Vị Thế:")
@@ -1089,11 +1404,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
                     "Lý Do Khuyến Nghị": eval_res["reason_detail"]
                 })
             df_tracked_table = pd.DataFrame(tracked_rows)
-            st.dataframe(
-                style_table_colors(df_tracked_table, target_columns=["Lãi/Lỗ (%)", "Hành Động"]),
-                use_container_width=True,
-                height=min(300, 50 + len(df_tracked_table) * 40)
-            )
+            render_fast_table(df_tracked_table)
 
             # Xóa hoặc bỏ theo dõi mã
             st.markdown("##### 🗑️ Bỏ Theo Dõi Mã Khuyến Nghị:")
@@ -1164,11 +1475,7 @@ if page == "⚡ Cổ Phiếu Nên Mua & Quản Trị Vị Thế":
                     "Lý Do Chọn Mua": buy_reason_short
                 })
             df_paper_table = pd.DataFrame(paper_rows)
-            st.dataframe(
-                style_table_colors(df_paper_table, target_columns=["Lãi/Lỗ (%)", "Lãi/Lỗ (VNĐ)", "Hành Động"]),
-                use_container_width=True,
-                height=min(260, 50 + len(df_paper_table) * 40)
-            )
+            render_fast_table(df_paper_table)
         else:
             st.info("Chưa có vị thế nào trong danh mục Paper Trading.")
 
@@ -1505,12 +1812,22 @@ elif page == "🔍 Bộ Lọc Định Lượng Chuyên Sâu":
         cols_final = ["Mã CP", "Sàn", "Giá Đóng Cửa", "Thay Đổi", "Xu Hướng", "Điểm Định Lượng", "Phân Loại", "rsi", "Tỷ Lệ Vol", "Bứt Phá (Breakout)", "Mức Rủi Ro"]
         st.dataframe(style_table_colors(disp_filtered[cols_final], target_columns=["Thay Đổi", "Xu Hướng"]), use_container_width=True, height=450)
 
+        from reports.export import ReportExporter
         exporter = ReportExporter()
         if st.button("📥 Xuất Báo Cáo Sàng Lọc Ra CSV"):
             fpath = exporter.export_scan_results_csv(filtered)
             st.success(f"Đã xuất file thành công: {fpath}")
 
 elif page == "📈 Phân Tích Kỹ Thuật Chi Tiết":
+    from features.technical import TechnicalFeatures
+    from features.momentum import MomentumFeatures
+    from features.volatility import VolatilityFeatures
+    from features.liquidity import LiquidityFeatures
+    from strategies.trend_following import TrendFollowingStrategy
+    from strategies.breakout import BreakoutStrategy
+    from strategies.relative_strength import RelativeStrengthStrategy
+    from features.candlestick import CandlestickAnalyzer
+    from scanner.explanations import SignalExplanations
     st.title("📈 Phân Tích Kỹ Thuật Chi Tiết & Tin Tức")
 
     all_symbols = st.session_state.universe.get_all_symbols()
@@ -1672,6 +1989,8 @@ elif page == "💼 Danh Mục Paper Trading":
             st.rerun()
 
 elif page == "🎯 Kiểm Định AI & Backtest":
+    from models.model_registry import ModelRegistry
+    from backtest.engine import BacktestEngine
     st.title("🎯 Đánh Giá Mô Hình AI & Kiểm Định Lịch Sử (Backtest)")
     t_ai, t_bt = st.tabs(["🤖 Quản Trị & Kiểm Định Mô Hình AI", "📉 Backtest Chiến Lược"])
 
