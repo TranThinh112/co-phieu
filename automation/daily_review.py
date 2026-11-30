@@ -216,10 +216,28 @@ def run_daily_post_market_evaluation(force: bool = False) -> dict:
     # 3. Kiem dinh va theo doi cac khuyen nghi 14 ngay
     print("[PostMarketReview] Dang doi chieu gia dong cua de danh gia cac khuyen nghi 14 ngay...")
     active_tracked = tracker.get_active_recommendations()
+    tracking_events = []
     if not active_tracked.empty and not df_results.empty:
         today_date_str = now_vn.strftime("%Y-%m-%d")
         close_price_map = dict(zip(df_results["symbol"], df_results["close_price"]))
-        tracker.update_daily_tracking(close_price_map, current_date=today_date_str)
+        tracking_events = tracker.update_daily_tracking(close_price_map, current_date=today_date_str)
+        for event in tracking_events:
+            event_label = "CẮT LỖ" if event["event_type"] == "PAPER_SELL_STOP_LOSS" else (
+                "CHỐT LỜI" if event["event_type"] == "PAPER_SELL_TAKE_PROFIT" else "ĐÓNG SAU 14 NGÀY"
+            )
+            print(
+                f"[TrackedPaper] PAPER SELL FILLED — {event['symbol']} — {event_label} — "
+                f"giá {event['price']:,.0f} đ — P/L {event['return_pct']:+.2f}% — "
+                f"đã ghi nhận {event['outcome']} vào bộ nhớ tự học."
+            )
+        if tracking_events:
+            learning_result = learning_engine.run_offline_learning_cycle()
+            metrics = learning_result.get("metrics", {})
+            print(
+                f"[TrackedPaper] Tự học ngay sau khi đóng lệnh — "
+                f"{metrics.get('total_closed_trades', 0)} lệnh đóng | "
+                f"Thắng: {metrics.get('wins', 0)} | Thua: {metrics.get('losses', 0)}."
+            )
 
     # 4. BOT TU DONG DANH GIA & GIAO DICH TIEN AO (AUTOPILOT PAPER TRADING)
     paper_res = run_autopilot_paper_trading(df_results, tracker.get_active_recommendations(), tracker, learning_engine)
@@ -234,7 +252,8 @@ def run_daily_post_market_evaluation(force: bool = False) -> dict:
         "symbols_scanned": len(df_results),
         "regime": regime_info.get("regime"),
         "top_candidates_count": len(df_results[df_results["rule_score"] >= 65]) if not df_results.empty else 0,
-        "win_rate_pct": perf_metrics["win_rate_pct"]
+        "win_rate_pct": perf_metrics["win_rate_pct"],
+        "tracked_sell_events": len(tracking_events),
     }
     print("[PostMarketReview] Hoan tat quy trinh danh gia sau phien thanh cong!")
     return summary
