@@ -60,6 +60,9 @@ class DataCache:
             cursor.execute("""
                 INSERT INTO price_cache (symbol, updated_at, data_json)
                 VALUES (%s, %s, %s)
+                ON CONFLICT (symbol) DO UPDATE SET
+                    updated_at = EXCLUDED.updated_at,
+                    data_json = EXCLUDED.data_json
             """, (symbol, now_str, data_json))
             conn.commit()
 
