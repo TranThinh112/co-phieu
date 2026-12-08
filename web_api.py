@@ -359,24 +359,12 @@ def _dashboard_counts() -> dict[str, int]:
 
 
 def _load_dashboard_summary() -> dict[str, Any]:
-    run_rows = _query(
-        """
-        SELECT s.run_id, s.timestamp, s.symbols_count, s.provider_type, s.is_synthetic,
-               COUNT(r.id) AS stored_symbols_count
-        FROM scan_runs s
-        LEFT JOIN scan_results r ON r.run_id = s.run_id
-        GROUP BY s.run_id, s.timestamp, s.symbols_count, s.provider_type, s.is_synthetic
-        ORDER BY s.is_synthetic ASC, s.timestamp DESC
-        LIMIT 1
-        """,
-        optional=True,
-    )
-    run = run_rows[0] if run_rows else None
+    run = _latest_run()
     run_id = run.get("run_id") if run else None
     scan_rows: list[dict[str, Any]] = []
     scan_count = 0
     if run_id:
-        scan_count = int(run.get("stored_symbols_count") or 0)
+        scan_count = int(run.get("symbols_count") or 0)
         scan_rows = _query(
             """
             SELECT symbol, exchange, close_price, price_change, avg_volume_20d,
