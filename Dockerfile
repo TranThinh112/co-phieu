@@ -29,4 +29,4 @@ EXPOSE 8080
 
 # Railway uses the same image for the web and worker services. Select the
 # long-running worker only when the service explicitly opts into worker mode.
-CMD ["/bin/sh", "-c", "if [ \"$WORKER_MODE\" = \"true\" ]; then exec python run_worker.py; else exec streamlit run app.py --server.port 8080 --server.address 0.0.0.0; fi"]
+CMD ["/bin/sh", "-c", "if [ \"$WORKER_MODE\" = \"true\" ]; then exec python run_worker.py; else exec python run_web.py; fi"]

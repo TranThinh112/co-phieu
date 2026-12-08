@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="CoPhieu - dashboard theo dõi và mô phỏng giao dịch cổ phiếu Việt Nam" />
+  <title>CoPhieu | Web Dashboard</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#dashboard" aria-label="CoPhieu Dashboard">
+        <span class="brand-mark">CP</span>
+        <span><strong>CoPhieu</strong><small>market intelligence</small></span>
+      </a>
+      <div class="topbar-actions">
+        <div class="session-pill"><span id="session-dot" class="status-dot loading"></span><span id="session-label">Đang kiểm tra phiên</span></div>
+        <div class="api-state"><span id="api-status" class="status-dot loading"></span><span id="api-label">Đang kết nối</span></div>
+        <button id="refresh-btn" class="button button-quiet" type="button">Cập nhật</button>
+      </div>
+    </header>
+
+    <div class="page-layout">
+      <aside class="sidebar" aria-label="Điều hướng">
+        <div class="sidebar-label">Workspace</div>
+        <nav class="nav-list">
+          <button class="nav-item active" data-view="dashboard" type="button"><span>⌂</span> Tổng quan</button>
+          <button class="nav-item" data-view="scan" type="button"><span>⌕</span> Bộ lọc thị trường</button>
+          <button class="nav-item" data-view="learning" type="button"><span>↗</span> Theo dõi & tự học</button>
+          <button class="nav-item" data-view="paper" type="button"><span>◈</span> Paper Trading</button>
+          <button class="nav-item" data-view="technical" type="button"><span>⌁</span> Phân tích kỹ thuật</button>
+          <button class="nav-item" data-view="backtest" type="button"><span>◌</span> Backtest & mô hình</button>
+          <button class="nav-item" data-view="watchlist" type="button"><span>☆</span> Watchlist</button>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="sidebar-label">Data policy</div>
+          <p>PostgreSQL là nguồn dữ liệu duy nhất. Bảng lớn chỉ tải khi mở đúng chức năng.</p>
+          <span class="data-badge">● LIVE DATABASE</span>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <section class="view active" data-view-panel="dashboard">
+          <div class="page-heading">
+            <div><p class="kicker">AI QUANT / OVERVIEW</p><h1>Thị trường, nhìn rõ trong một màn hình.</h1><p class="lede">Snapshot nhanh từ scan gần nhất, vị thế mô phỏng và chu kỳ theo dõi 14 ngày.</p></div>
+            <div class="heading-meta"><span id="dashboard-source" class="muted">Đang tải nguồn dữ liệu...</span><strong id="dashboard-time">--</strong></div>
+          </div>
+
+          <div id="metrics" class="metric-grid skeleton-grid" aria-live="polite"></div>
+
+          <div class="section-title"><div><p class="kicker">DAILY SHORTLIST</p><h2>3 mã mạnh nhất từ scan gần nhất</h2></div><span id="top3-note" class="muted"></span></div>
+          <div id="top3" class="top-grid"><div class="skeleton-card"></div><div class="skeleton-card"></div><div class="skeleton-card"></div></div>
+
+          <div class="dashboard-grid">
+            <section class="panel panel-large"><div class="panel-head"><div><p class="kicker">PAPER PORTFOLIO</p><h2>Vị thế mua mô phỏng</h2></div><span id="paper-count" class="badge">--</span></div><div id="paper-table" class="table-wrap"><div class="loading-row">Đang tải dữ liệu...</div></div></section>
+            <section class="panel"><div class="panel-head"><div><p class="kicker">DCA CALCULATOR</p><h2>Tính giá vốn mới</h2></div></div><form id="dca-form" class="dca-form"><label>SL hiện tại<input id="dca-current-qty" type="number" min="0" value="0" inputmode="numeric" /></label><label>Giá vốn hiện tại<input id="dca-current-price" type="number" min="1" value="10000" inputmode="decimal" /></label><label>SL mua thêm<input id="dca-buy-qty" type="number" min="1" value="100" inputmode="numeric" /></label><label>Giá mua thêm<input id="dca-buy-price" type="number" min="1" value="10000" inputmode="decimal" /></label><div class="dca-result"><span>Giá vốn sau DCA</span><strong id="dca-result-price">10.000 đ</strong><small id="dca-result-qty">100 CP</small></div></form></section>
+          </div>
+
+          <section class="panel"><div class="panel-head"><div><p class="kicker">14-DAY TRACKING</p><h2>Khuyến nghị đang theo dõi</h2></div><span id="tracked-count" class="badge">--</span></div><div id="tracked-table" class="table-wrap"><div class="loading-row">Đang tải dữ liệu...</div></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">PERSONAL HOLDINGS</p><h2>Vị thế cá nhân</h2></div><button class="text-link" data-go="paper" type="button">Mở Paper & vị thế →</button></div><div id="user-table" class="table-wrap"><div class="loading-row">Đang tải dữ liệu...</div></div></section>
+        </section>
+
+        <section class="view" data-view-panel="scan">
+          <div class="page-heading compact"><div><p class="kicker">MARKET SCREENER</p><h1>Lọc định lượng theo nhu cầu.</h1><p class="lede">Chỉ tải từng trang kết quả; không dựng lại toàn bộ giao diện khi đổi bộ lọc.</p></div><div id="scan-run-meta" class="heading-meta"><span class="muted">--</span></div></div>
+          <section class="panel filter-panel"><div class="filter-grid"><label>Sàn<select id="scan-exchange"><option value="ALL">Tất cả</option></select></label><label>Phân loại<select id="scan-category"><option value="ALL">Tất cả</option></select></label><label>Điểm tối thiểu<input id="scan-min-score" type="number" min="0" max="100" value="45" /></label><label>Sắp xếp<select id="scan-sort"><option value="rule_score">Điểm định lượng</option><option value="price_change">Thay đổi giá</option><option value="volume_ratio">Tỷ lệ volume</option><option value="rsi">RSI</option><option value="close_price">Giá đóng cửa</option><option value="avg_volume_20d">Thanh khoản</option></select></label><button id="scan-apply" class="button button-primary" type="button">Áp dụng bộ lọc</button></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">RESULTS</p><h2>Kết quả scan</h2></div><span id="scan-count" class="badge">--</span></div><div id="scan-table" class="table-wrap"><div class="loading-row">Đang tải bộ lọc...</div></div><div class="pagination"><button id="scan-prev" class="button button-quiet" type="button">← Trước</button><span id="scan-page">--</span><button id="scan-next" class="button button-quiet" type="button">Sau →</button></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">TRADE PLANS</p><h2>Kế hoạch mua mô phỏng</h2></div></div><div id="plans-table" class="table-wrap"><div class="loading-row">Đang tải kế hoạch...</div></div><div class="pagination"><button id="plans-prev" class="button button-quiet" type="button">← Trước</button><span id="plans-page">--</span><button id="plans-next" class="button button-quiet" type="button">Sau →</button></div></section>
+        </section>
+
+        <section class="view" data-view-panel="learning">
+          <div class="page-heading compact"><div><p class="kicker">TRACKING / LEARNING</p><h1>Bot học từ kết quả đã đóng.</h1><p class="lede">Mọi lệnh thắng/thua hiển thị từ dữ liệu đã ghi nhận, không tạo log ảo trên giao diện.</p></div></div>
+          <div id="learning-metrics" class="metric-grid"></div>
+          <div class="dashboard-grid"><section class="panel panel-large"><div class="panel-head"><div><p class="kicker">ACTIVE</p><h2>Vị thế đang theo dõi</h2></div></div><div id="learning-active" class="table-wrap"></div><div class="pagination"><button id="learning-active-prev" class="button button-quiet" type="button">← Trước</button><span id="learning-active-page">--</span><button id="learning-active-next" class="button button-quiet" type="button">Sau →</button></div></section><section class="panel"><div class="panel-head"><div><p class="kicker">INSIGHTS</p><h2>Ghi chú tự học</h2></div></div><div id="learning-insights" class="insight-list"></div></section></div>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">CLOSED TRADES</p><h2>Lịch sử lệnh đã đóng</h2></div></div><div id="learning-completed" class="table-wrap"></div><div class="pagination"><button id="learning-completed-prev" class="button button-quiet" type="button">← Trước</button><span id="learning-completed-page">--</span><button id="learning-completed-next" class="button button-quiet" type="button">Sau →</button></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">EVENT LEDGER</p><h2>Sự kiện bán paper đã đối soát</h2></div></div><div id="learning-events" class="table-wrap"></div><div class="pagination"><button id="learning-events-prev" class="button button-quiet" type="button">← Trước</button><span id="learning-events-page">--</span><button id="learning-events-next" class="button button-quiet" type="button">Sau →</button></div></section>
+        </section>
+
+        <section class="view" data-view-panel="paper">
+          <div class="page-heading compact"><div><p class="kicker">PAPER TRADING</p><h1>Mô phỏng giao dịch có sổ lệnh.</h1><p class="lede">Lệnh được ghi vào PostgreSQL và có thể đối chiếu với lịch sử tự học.</p></div></div>
+          <div id="paper-metrics" class="metric-grid"></div>
+          <div class="dashboard-grid"><section class="panel panel-large"><div class="panel-head"><div><p class="kicker">POSITIONS</p><h2>Vị thế paper</h2></div></div><div id="paper-page-table" class="table-wrap"></div></section><section class="panel"><div class="panel-head"><div><p class="kicker">ORDER TICKET</p><h2>Gửi lệnh mô phỏng</h2></div></div><form id="paper-order-form" class="dca-form"><label>Mã cổ phiếu<input id="paper-symbol" required maxlength="12" placeholder="VD: FTS" /></label><label>Chiều lệnh<select id="paper-side"><option value="BUY">BUY / Mua</option><option value="SELL">SELL / Bán</option></select></label><label>Số lượng<input id="paper-qty" type="number" min="100" step="100" value="100" required /></label><label>Giá khớp<input id="paper-price" type="number" min="1" step="10" value="20000" required /></label><button class="button button-primary" type="submit">Ghi lệnh paper</button><p id="paper-order-message" class="form-message" aria-live="polite"></p></form></section></div>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">ORDER HISTORY</p><h2>Lịch sử lệnh paper</h2></div></div><div id="paper-orders" class="table-wrap"></div><div class="pagination"><button id="paper-orders-prev" class="button button-quiet" type="button">← Trước</button><span id="paper-orders-page">--</span><button id="paper-orders-next" class="button button-quiet" type="button">Sau →</button></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">PERSONAL POSITIONS</p><h2>Danh mục cá nhân / DCA</h2></div></div><div id="personal-page-table" class="table-wrap"></div></section>
+        </section>
+
+        <section class="view" data-view-panel="technical">
+          <div class="page-heading compact"><div><p class="kicker">TECHNICAL LAB</p><h1>Đọc tín hiệu từ dữ liệu đã lưu.</h1><p class="lede">Nhập mã rồi mới tải chi tiết; không gọi provider khi chỉ mở trang.</p></div></div>
+          <section class="panel search-panel"><form id="technical-form" class="inline-form"><label>Mã cần phân tích<input id="technical-symbol" list="symbol-list" required maxlength="12" placeholder="VD: CTS" /></label><button class="button button-primary" type="submit">Phân tích mã</button></form><datalist id="symbol-list"></datalist><p id="technical-message" class="form-message"></p></section>
+          <section id="technical-result" class="technical-result empty-state"><span class="empty-icon">⌁</span><h2>Chưa chọn mã</h2><p>Nhập mã cổ phiếu để đọc điểm, xu hướng, RSI, breakout và các yếu tố rủi ro từ scan gần nhất.</p></section>
+        </section>
+
+        <section class="view" data-view-panel="backtest">
+          <div class="page-heading compact"><div><p class="kicker">MODEL GOVERNANCE</p><h1>Kiểm định khi bạn chủ động chạy.</h1><p class="lede">Backtest là tác vụ nặng, chỉ chạy sau khi bấm nút và không ảnh hưởng tốc độ Dashboard.</p></div></div>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">SAVED MODELS</p><h2>Registry mô hình</h2></div></div><div id="models-table" class="table-wrap"></div></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">EVENT-DRIVEN BACKTEST</p><h2>Chạy mô phỏng lịch sử</h2></div></div><form id="backtest-form" class="filter-grid"><label>Vốn giả định<input id="backtest-capital" type="number" min="1" value="100000000" /></label><label>Số phiên nắm giữ<input id="backtest-hold" type="number" min="5" max="60" value="10" /></label><label>Ngưỡng điểm vào<input id="backtest-threshold" type="number" min="0" max="100" value="55" /></label><button class="button button-primary" type="submit">Chạy backtest</button></form><p id="backtest-message" class="form-message"></p><div id="backtest-result"></div></section>
+        </section>
+
+        <section class="view" data-view-panel="watchlist">
+          <div class="page-heading compact"><div><p class="kicker">WATCHLIST</p><h1>Danh mục theo dõi cá nhân.</h1><p class="lede">Thêm hoặc bỏ mã trực tiếp trong PostgreSQL; không cần tải lại trang.</p></div></div>
+          <section class="panel"><form id="watchlist-form" class="inline-form"><label>Mã cổ phiếu<input id="watchlist-symbol" required maxlength="12" placeholder="VD: TPB" /></label><label>Ghi chú<input id="watchlist-note" maxlength="200" placeholder="Lý do theo dõi (tuỳ chọn)" /></label><button class="button button-primary" type="submit">Thêm vào watchlist</button></form><p id="watchlist-message" class="form-message"></p></section>
+          <section class="panel"><div class="panel-head"><div><p class="kicker">DEFAULT LIST</p><h2>Mã đang theo dõi</h2></div><span id="watchlist-count" class="badge">--</span></div><div id="watchlist-table" class="table-wrap"></div><div class="pagination"><button id="watchlist-prev" class="button button-quiet" type="button">← Trước</button><span id="watchlist-page">--</span><button id="watchlist-next" class="button button-quiet" type="button">Sau →</button></div></section>
+        </section>
+      </main>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/assets/app.js?v=pagination-10" defer></script>
+</body>
+</html>

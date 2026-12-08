@@ -1,2 +1,2 @@
-web: streamlit run app.py --server.port $PORT --server.address 0.0.0.0
+web: python run_web.py
 worker: python run_worker.py
