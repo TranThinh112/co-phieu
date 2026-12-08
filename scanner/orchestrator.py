@@ -128,6 +128,8 @@ class MarketScanner:
                 "rsi": round(float(last_row.get("rsi_14", 50.0)), 1),
                 "volume_ratio": round(float(last_row.get("volume_ratio", 1.0)), 2),
                 "breakout_status": breakout_info.get("breakout_status", "No Breakout"),
+                "is_breakout": bool(breakout_info.get("is_breakout", False)),
+                "passed_liquidity": bool(passed_liq),
                 "rule_score": preliminary_score,
                 "base_rule_score": base_rule_score,
                 "category": StockRanker.categorize_stock(preliminary_score, passed_liq),

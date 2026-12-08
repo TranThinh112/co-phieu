@@ -28,6 +28,14 @@ trading_automation:
     trailing_stop_atr_multiple: 2.0
     reject_rsi_above: 75
     reject_high_risk: true
+    bearish_exception:
+      enabled: true
+      min_rule_score: 90
+      allowed_risk_levels: [Low, Medium]
+      position_size_factor: 0.50
+      require_breakout: true
+      min_avg_volume_20d: 50000
+      min_avg_value_20d: 1000000000
   model_governance:
     automatic_retraining: false
     review_frequency_days: 7
