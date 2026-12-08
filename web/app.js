@@ -76,14 +76,17 @@ function renderTable(target, columns, rows, empty = 'Chưa có dữ liệu.') {
   node.innerHTML = `<table><thead><tr>${columns.map((column) => `<th>${safe(column.label)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${columns.map((column) => `<td>${column.render ? column.render(row) : safe(row[column.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-function renderDashboard(data) {
-  state.dashboard = data;
+function renderDashboardSummary(data) {
+  state.dashboard = { ...(state.dashboard || {}), ...data };
   const balance = data.paper_balance || {};
   const scan = data.scan || {};
+  const counts = data.counts || {};
+  const paperCount = counts.paper_positions ?? (data.paper_positions || []).length;
+  const trackedCount = counts.tracked ?? (data.tracked || []).length;
   renderMetricGrid('#metrics', [
     { label: 'Tổng tài sản paper', value: money(balance.total_equity), note: `${money(balance.cash)} tiền mặt`, accent: true },
-    { label: 'Giá trị vị thế', value: money(balance.portfolio_value), note: `${(data.paper_positions || []).length} mã đang nắm giữ` },
-    { label: 'Đang theo dõi', value: `${(data.tracked || []).length} mã`, note: 'Chu kỳ tối đa 14 ngày' },
+    { label: 'Giá trị vị thế', value: money(balance.portfolio_value), note: `${paperCount} mã đang nắm giữ` },
+    { label: 'Đang theo dõi', value: `${trackedCount} mã`, note: 'Chu kỳ tối đa 14 ngày' },
     { label: 'Kết quả scan', value: (scan.symbols_count || 0).toLocaleString('vi-VN'), note: scan.date ? `Run ${safe(scan.date)}${scan.is_current_date ? ' · hôm nay' : ' · dữ liệu gần nhất'}` : 'Chưa có scan' },
   ]);
   $('#dashboard-source').textContent = scan.provider_type ? `${scan.provider_type} · ${scan.is_synthetic ? 'synthetic' : 'real data'}` : 'Chưa có nguồn scan';
@@ -91,7 +94,12 @@ function renderDashboard(data) {
   $('#top3-note').textContent = scan.is_current_date ? 'Đang cập nhật trong ngày' : (scan.date ? `Theo scan ${scan.date}` : 'Không có scan');
   const top3 = data.top3 || [];
   $('#top3').innerHTML = top3.length ? top3.map((item, index) => `<article class="top-card"><div class="top-row"><div><div class="symbol">${safe(item.symbol)}</div><small>${safe(item.exchange || '')} · #${index + 1}</small></div><span class="score">${num(item.rule_score).toFixed(1)} điểm</span></div><div class="price-line">Giá lưu gần nhất: <strong>${money(item.close_price)}</strong> <span class="${num(item.price_change) >= 0 ? 'positive' : 'negative'}">${pct(item.price_change)}</span></div><div class="signal">${safe(item.breakout_status || 'Đang đánh giá')} · RSI ${num(item.rsi).toFixed(1)} · Vol ${num(item.volume_ratio).toFixed(2)}x</div></article>`).join('') : '<div class="panel empty-table">Chưa có mã đạt tiêu chí Top 3 ở scan gần nhất.</div>';
-  $('#paper-count').textContent = `${(data.paper_positions || []).length} mã`;
+  $('#paper-count').textContent = `${paperCount} mã`;
+  $('#tracked-count').textContent = `${trackedCount} mã`;
+}
+
+function renderDashboardDetails(data) {
+  state.dashboard = { ...(state.dashboard || {}), ...data };
   renderTable('#paper-table', [
     { label: 'Mã', render: (row) => `<strong class="table-symbol">${safe(row.symbol)}</strong>` },
     { label: 'SL', render: (row) => num(row.quantity).toLocaleString('vi-VN') },
@@ -99,7 +107,6 @@ function renderDashboard(data) {
     { label: 'Giá thị trường', render: (row) => money(row.current_price) },
     { label: 'Lãi / Lỗ', render: (row) => pnlCell(row.unrealized_pnl, row.unrealized_pnl_pct) },
   ], data.paper_positions, 'Chưa có vị thế Paper Trading.');
-  $('#tracked-count').textContent = `${(data.tracked || []).length} mã`;
   renderTable('#tracked-table', [
     { label: 'Mã', render: (row) => `<strong class="table-symbol">${safe(row.symbol)}</strong>` },
     { label: 'Ngày đề xuất', render: (row) => safe(row.recommendation_date) },
@@ -120,10 +127,18 @@ function renderDashboard(data) {
 
 async function loadDashboard(force = false) {
   try {
-    const data = await api(`/api/dashboard${force ? '?refresh=true' : ''}`);
-    renderDashboard(data);
+    const refresh = force ? '?refresh=true' : '';
+    const summary = await api(`/api/dashboard/summary${refresh}`);
+    renderDashboardSummary(summary);
     setApiState('Kết nối ổn định', 'ok');
-    return data;
+    try {
+      const details = await api(`/api/dashboard/details${refresh}`);
+      renderDashboardDetails(details);
+      return { ...summary, ...details };
+    } catch (error) {
+      showToast(`Không tải được các bảng Dashboard: ${error.message}`, true);
+      return summary;
+    }
   } catch (error) {
     setApiState(`Lỗi: ${error.message}`, 'offline');
     showToast(`Không tải được Dashboard: ${error.message}`, true);

@@ -41,6 +41,12 @@ DEFAULT_PAPER_CASH = 100_000_000.0
 _snapshot_lock = threading.Lock()
 _snapshot: dict[str, Any] | None = None
 _snapshot_loaded_at = 0.0
+_summary_lock = threading.Lock()
+_summary_cache: dict[str, Any] | None = None
+_summary_loaded_at = 0.0
+_details_lock = threading.Lock()
+_details_cache: dict[str, Any] | None = None
+_details_loaded_at = 0.0
 _db_local = threading.local()
 
 
@@ -208,20 +214,31 @@ def _rows_to_scan(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _paper_balance() -> dict[str, Any]:
-    positions = _query(
-        "SELECT COALESCE(SUM(quantity * current_price), 0) AS portfolio_value FROM paper_positions WHERE quantity > 0",
-        optional=True,
-    )
-    orders = _query(
+    rows = _query(
         """
-        SELECT COALESCE(SUM(CASE WHEN UPPER(side) = 'BUY' THEN quantity * price * 1.001
-                                 WHEN UPPER(side) = 'SELL' THEN -quantity * price * 0.998 ELSE 0 END), 0) AS net_cash_spent
-        FROM paper_orders WHERE status = 'FILLED'
+        SELECT
+            COALESCE((
+                SELECT SUM(quantity * current_price)
+                FROM paper_positions
+                WHERE quantity > 0
+            ), 0) AS portfolio_value,
+            COALESCE((
+                SELECT SUM(
+                    CASE
+                        WHEN UPPER(side) = 'BUY' THEN quantity * price * 1.001
+                        WHEN UPPER(side) = 'SELL' THEN -quantity * price * 0.998
+                        ELSE 0
+                    END
+                )
+                FROM paper_orders
+                WHERE status = 'FILLED'
+            ), 0) AS net_cash_spent
         """,
         optional=True,
     )
-    portfolio_value = _as_number(positions[0].get("portfolio_value")) if positions else 0.0
-    net_cash_spent = _as_number(orders[0].get("net_cash_spent")) if orders else 0.0
+    balance_row = rows[0] if rows else {}
+    portfolio_value = _as_number(balance_row.get("portfolio_value"))
+    net_cash_spent = _as_number(balance_row.get("net_cash_spent"))
     cash = DEFAULT_PAPER_CASH - net_cash_spent
     return {
         "cash": round(max(0.0, cash), 2),
@@ -323,18 +340,43 @@ def _latest_run() -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def _load_snapshot() -> dict[str, Any]:
-    run = _latest_run()
+def _dashboard_counts() -> dict[str, int]:
+    rows = _query(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM tracked_recommendations WHERE status = 'DANG_THEO_DOI') AS tracked_count,
+            (SELECT COUNT(*) FROM paper_positions WHERE quantity > 0) AS paper_count,
+            (SELECT COUNT(*) FROM user_positions WHERE quantity > 0) AS user_count
+        """,
+        optional=True,
+    )
+    row = rows[0] if rows else {}
+    return {
+        "tracked": int(row.get("tracked_count") or 0),
+        "paper_positions": int(row.get("paper_count") or 0),
+        "user_positions": int(row.get("user_count") or 0),
+    }
+
+
+def _load_dashboard_summary() -> dict[str, Any]:
+    run_rows = _query(
+        """
+        SELECT s.run_id, s.timestamp, s.symbols_count, s.provider_type, s.is_synthetic,
+               COUNT(r.id) AS stored_symbols_count
+        FROM scan_runs s
+        LEFT JOIN scan_results r ON r.run_id = s.run_id
+        GROUP BY s.run_id, s.timestamp, s.symbols_count, s.provider_type, s.is_synthetic
+        ORDER BY s.is_synthetic ASC, s.timestamp DESC
+        LIMIT 1
+        """,
+        optional=True,
+    )
+    run = run_rows[0] if run_rows else None
     run_id = run.get("run_id") if run else None
     scan_rows: list[dict[str, Any]] = []
     scan_count = 0
     if run_id:
-        count_rows = _query(
-            "SELECT COUNT(*) AS total FROM scan_results WHERE run_id = %s",
-            (run_id,),
-            optional=True,
-        )
-        scan_count = int(count_rows[0]["total"]) if count_rows else 0
+        scan_count = int(run.get("stored_symbols_count") or 0)
         scan_rows = _query(
             """
             SELECT symbol, exchange, close_price, price_change, avg_volume_20d,
@@ -366,11 +408,21 @@ def _load_snapshot() -> dict[str, Any]:
             "is_synthetic": bool(run.get("is_synthetic")) if run else False,
         },
         "top3": scan_rows,
+        "counts": _dashboard_counts(),
+        "paper_balance": _paper_balance(),
+    }
+
+
+def _load_dashboard_details() -> dict[str, Any]:
+    return {
         "tracked": _tracked(),
         "paper_positions": _paper_positions(),
         "user_positions": _user_positions(),
-        "paper_balance": _paper_balance(),
     }
+
+
+def _load_snapshot() -> dict[str, Any]:
+    return {**_load_dashboard_summary(), **_load_dashboard_details()}
 
 
 def get_snapshot(force: bool = False) -> dict[str, Any]:
@@ -386,9 +438,37 @@ def get_snapshot(force: bool = False) -> dict[str, Any]:
         return _snapshot
 
 
+def get_dashboard_summary(force: bool = False) -> dict[str, Any]:
+    global _summary_cache, _summary_loaded_at
+    now = time.monotonic()
+    if not force and _summary_cache is not None and now - _summary_loaded_at < SNAPSHOT_TTL_SECONDS:
+        return _summary_cache
+    with _summary_lock:
+        now = time.monotonic()
+        if force or _summary_cache is None or now - _summary_loaded_at >= SNAPSHOT_TTL_SECONDS:
+            _summary_cache = _load_dashboard_summary()
+            _summary_loaded_at = time.monotonic()
+        return _summary_cache
+
+
+def get_dashboard_details(force: bool = False) -> dict[str, Any]:
+    global _details_cache, _details_loaded_at
+    now = time.monotonic()
+    if not force and _details_cache is not None and now - _details_loaded_at < SNAPSHOT_TTL_SECONDS:
+        return _details_cache
+    with _details_lock:
+        now = time.monotonic()
+        if force or _details_cache is None or now - _details_loaded_at >= SNAPSHOT_TTL_SECONDS:
+            _details_cache = _load_dashboard_details()
+            _details_loaded_at = time.monotonic()
+        return _details_cache
+
+
 def invalidate_snapshot() -> None:
-    global _snapshot_loaded_at
+    global _snapshot_loaded_at, _summary_loaded_at, _details_loaded_at
     _snapshot_loaded_at = 0.0
+    _summary_loaded_at = 0.0
+    _details_loaded_at = 0.0
 
 
 @app.get("/api/health")
@@ -409,6 +489,16 @@ def status() -> dict[str, Any]:
 @app.get("/api/dashboard")
 def dashboard(refresh: bool = False) -> dict[str, Any]:
     return get_snapshot(force=refresh)
+
+
+@app.get("/api/dashboard/summary")
+def dashboard_summary(refresh: bool = False) -> dict[str, Any]:
+    return get_dashboard_summary(force=refresh)
+
+
+@app.get("/api/dashboard/details")
+def dashboard_details(refresh: bool = False) -> dict[str, Any]:
+    return get_dashboard_details(force=refresh)
 
 
 @app.get("/api/positions")
